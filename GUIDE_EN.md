@@ -125,7 +125,7 @@ Chat commands (admin only, hidden from other drivers):
 - In the CSP Chat app, under online extras, open **"FR Standing Start – settings"** to:
   - switch the language (EN/PL),
   - "Plain slot colours" – no glow, for triple screens and VR (switched on automatically there),
-  - move and resize the distance messages, with sliders or by dragging the preview with the mouse. Your settings are saved on your PC.
+  - move and resize the distance messages and, separately, the penalty message (drive-through, stop & go), with sliders or by dragging each preview with the mouse. Your settings are saved on your PC.
 - Drive to the glowing box with the gate, stop with the front of the car on the white line, and wait for the lights.
 
 ---

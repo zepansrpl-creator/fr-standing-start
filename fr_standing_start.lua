@@ -6,7 +6,7 @@
 -- requires the author's written permission. See LICENSE: github.com/zepansrpl-creator/fr-standing-start
 -- Konfiguracja: patrz README.md (sekcja [FR_STANDING_START] w CSP Extra Options serwera).
 
-local VERSION = '0.2.9'
+local VERSION = '0.3.0'
 
 -------------------------------------------------------------------------------
 -- 1. Czysta logika (bez API gry) – testowana w tests/test_logic.lua
@@ -358,7 +358,10 @@ L.TEXT = {
     setPosX = 'Poziomo',
     setPosY = 'Pionowo',
     setScale = 'Wielkość',
-    setHint = 'Możesz też przeciągnąć podgląd myszką.',
+    setHint = 'Możesz też przeciągnąć każdy podgląd myszką.',
+    setMainTitle = 'Napisy (pole, odległość, komunikaty)',
+    setPenTitle = 'Napis z karą (drive-through, stop & go)',
+    previewPen = 'DRIVE-THROUGH – zostało okrążeń: 3 (podgląd)',
     setPlain = 'Zwykłe kolory pola (potrójne ekrany / VR)',
     setReset = 'Przywróć domyślne',
     preview = 'P1 · 12.3 m (podgląd)',
@@ -455,7 +458,10 @@ L.TEXT = {
     setPosX = 'Horizontal',
     setPosY = 'Vertical',
     setScale = 'Size',
-    setHint = 'You can also drag the preview with the mouse.',
+    setHint = 'You can also drag each preview with the mouse.',
+    setMainTitle = 'Messages (grid slot, distance, notices)',
+    setPenTitle = 'Penalty message (drive-through, stop & go)',
+    previewPen = 'DRIVE-THROUGH – laps left: 3 (preview)',
     setPlain = 'Plain slot colours (triple screens / VR)',
     setReset = 'Reset to defaults',
     preview = 'P1 · 12.3 m (preview)',
@@ -1480,20 +1486,29 @@ do
   local ok, st = pcall(ac.storage, { x = 0.5, y = 0.14, scale = 1.0 }, 'frss_hud_')
   if ok and st then hud = st else hud = { x = 0.5, y = 0.14, scale = 1.0 } end
 end
+-- Napis z karą (drive-through, stop & go) ma własne położenie i wielkość.
+-- Na start w tym samym miejscu co pozostałe napisy, żeby nic nie przeskoczyło.
+local pen
+do
+  local def = { x = hud.x, y = hud.y, scale = hud.scale }
+  local ok, st = pcall(ac.storage, def, 'frss_pen_')
+  if ok and st then pen = st else pen = def end
+end
 local settingsSeenAt = -100
-local dragging = false
+local dragging = nil -- który podgląd jest przeciągany: hud albo pen
 
 local function screen()
   local scale = ac.getUI().uiScale or 1
   return sim.windowWidth / scale, sim.windowHeight / scale
 end
 
--- napis wyśrodkowany w punkcie HUD (dy – przesunięcie w dół)
-local function banner(text, dy, size, color, bg)
+-- napis wyśrodkowany w punkcie HUD (dy – przesunięcie w dół; at – położenie, domyślnie hud)
+local function banner(text, dy, size, color, bg, at)
+  at = at or hud
   local w, h = screen()
-  local k = hud.scale or 1
+  local k = at.scale or 1
   size = size * k
-  local cx, y = w * hud.x, h * hud.y + dy * k
+  local cx, y = w * at.x, h * at.y + dy * k
   local ts = ui.measureDWriteText(text, size)
   local pad = vec2(18 * k, 8 * k)
   local p1 = vec2(cx - ts.x / 2 - pad.x, y - pad.y)
@@ -1519,22 +1534,28 @@ local function drawLights()
   end
 end
 
-local function drawPreview()
-  local p1, p2 = banner(T('preview'), 0, 34, rgbm.colors.yellow, rgbm(0, 0, 0, 0.8))
-  -- przeciąganie myszką
+local function dragPreview(target, p1, p2)
   local m = ui.mousePos()
   local inside = m.x >= p1.x and m.x <= p2.x and m.y >= p1.y and m.y <= p2.y
   if ui.mouseDown(0) then
-    if inside or dragging then
-      dragging = true
+    if (inside and not dragging) or dragging == target then
+      dragging = target
       local w, h = screen()
       local d = ui.mouseDelta()
-      hud.x = L.clamp(hud.x + d.x / w, 0.05, 0.95)
-      hud.y = L.clamp(hud.y + d.y / h, 0.02, 0.95)
+      target.x = L.clamp(target.x + d.x / w, 0.05, 0.95)
+      target.y = L.clamp(target.y + d.y / h, 0.02, 0.95)
     end
   else
-    dragging = false
+    dragging = nil
   end
+end
+
+local function drawPreview()
+  local p1, p2 = banner(T('preview'), 0, 34, rgbm.colors.yellow, rgbm(0, 0, 0, 0.8))
+  local q1, q2 = banner(T('previewPen'), 0, 20, rgbm.colors.white, rgbm(0.6, 0, 0, 0.7), pen)
+  -- przeciąganie myszką, każdy podgląd osobno
+  dragPreview(hud, p1, p2)
+  dragPreview(pen, q1, q2)
 end
 
 -- światło wyjazdu z alei dla startujących z boksu
@@ -1553,11 +1574,11 @@ local function drawDriveThroughInfo()
   local sg = me.sg
   if sg and not sg.done and not sg.go then
     if myCar.isInPit and myCar.speedKmh < 1 then
-      banner(T('sgCount', math.max(0, math.ceil(sg.secs - sg.stopTime))), 0, 40, rgbm.colors.white, rgbm(0.75, 0, 0, 0.85))
+      banner(T('sgCount', math.max(0, math.ceil(sg.secs - sg.stopTime))), 0, 40, rgbm.colors.white, rgbm(0.75, 0, 0, 0.85), pen)
     else
       local leftSg = L.dtLapsLeft(sg.laps, sg.startLap, myCar.lapCount)
-      if leftSg <= 1 then banner(T('sgLast'), 0, 22, rgbm.colors.white, rgbm(0.75, 0, 0, 0.85))
-      else banner(T('sgInfo', sg.secs, leftSg), 0, 20, rgbm.colors.white, rgbm(0.6, 0, 0, 0.7)) end
+      if leftSg <= 1 then banner(T('sgLast'), 0, 22, rgbm.colors.white, rgbm(0.75, 0, 0, 0.85), pen)
+      else banner(T('sgInfo', sg.secs, leftSg), 0, 20, rgbm.colors.white, rgbm(0.6, 0, 0, 0.7), pen) end
     end
     return
   end
@@ -1565,9 +1586,9 @@ local function drawDriveThroughInfo()
   if not dt or dt.done then return end
   local left = L.dtLapsLeft(dt.laps, dt.startLap, myCar.lapCount)
   if left <= 1 then
-    banner(T('penDTLast'), 0, 22, rgbm.colors.white, rgbm(0.75, 0, 0, 0.85))
+    banner(T('penDTLast'), 0, 22, rgbm.colors.white, rgbm(0.75, 0, 0, 0.85), pen)
   else
-    banner(T('penDTInfo', left), 0, 20, rgbm.colors.white, rgbm(0.6, 0, 0, 0.7))
+    banner(T('penDTInfo', left), 0, 20, rgbm.colors.white, rgbm(0.6, 0, 0, 0.7), pen)
   end
 end
 
@@ -1723,6 +1744,7 @@ local function settingsUI()
   if ui.button(T('setLang', lang)) then lang = lang == 'PL' and 'EN' or 'PL' end
   if ui.checkbox(T('setPlain'), vis.plain) then vis.plain = not vis.plain end
   ui.separator()
+  ui.text(T('setMainTitle'))
   local v
   v = ui.slider('##x', hud.x * 100, 5, 95, T('setPosX') .. ': %.0f%%')
   if v ~= hud.x * 100 then hud.x = v / 100 end
@@ -1730,15 +1752,25 @@ local function settingsUI()
   if v ~= hud.y * 100 then hud.y = v / 100 end
   v = ui.slider('##s', hud.scale * 100, 50, 200, T('setScale') .. ': %.0f%%')
   if v ~= hud.scale * 100 then hud.scale = v / 100 end
+  ui.separator()
+  ui.text(T('setPenTitle'))
+  v = ui.slider('##px', pen.x * 100, 5, 95, T('setPosX') .. ': %.0f%%')
+  if v ~= pen.x * 100 then pen.x = v / 100 end
+  v = ui.slider('##py', pen.y * 100, 2, 95, T('setPosY') .. ': %.0f%%')
+  if v ~= pen.y * 100 then pen.y = v / 100 end
+  v = ui.slider('##ps', pen.scale * 100, 50, 200, T('setScale') .. ': %.0f%%')
+  if v ~= pen.scale * 100 then pen.scale = v / 100 end
+  ui.separator()
   ui.text(T('setHint'))
   if ui.button(T('setReset')) then
     hud.x, hud.y, hud.scale = HUD_DEFAULT.x, HUD_DEFAULT.y, HUD_DEFAULT.scale
+    pen.x, pen.y, pen.scale = HUD_DEFAULT.x, HUD_DEFAULT.y, HUD_DEFAULT.scale
   end
   return false
 end
 
 ui.registerOnlineExtra(ui.Icons.Settings, L.text('PL', 'settingsTitle'),
   function() return true end, settingsUI, nil,
-  ui.OnlineExtraFlags.Tool, ui.WindowFlags.None, vec2(380, 250))
+  ui.OnlineExtraFlags.Tool, ui.WindowFlags.None, vec2(380, 400))
 
 log('v' .. VERSION .. ' start')

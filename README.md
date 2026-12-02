@@ -120,7 +120,7 @@ Komendy na czacie (działają tylko dla admina, nie są widoczne dla innych):
 Każdy kierowca ma w tym samym menu okno **„FR Standing Start – ustawienia”**:
 - zmiana języka PL/EN,
 - „Zwykłe kolory pola” – bez świecenia, dla potrójnych ekranów i VR (włączane tam automatycznie),
-- przesuwanie napisów z odległością (suwaki albo przeciągnięcie podglądu myszką) i ich wielkość; zapamiętywane na komputerze kierowcy.
+- przesuwanie napisów z odległością i osobno napisu z karą (drive-through, stop & go) – suwakami albo przeciągnięciem podglądu myszką – oraz ich wielkość; zapamiętywane na komputerze kierowcy.
 
 Po karze drive-through kierowca widzi na ekranie, ile okrążeń zostało na jej odbycie; odbycie (przejazd przez aleję **bez zatrzymania**) jest potwierdzane na ekranie i na czacie; pitstop w boksie kary nie odbywa.
 

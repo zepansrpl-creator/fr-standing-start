@@ -121,8 +121,10 @@ local function setup(serverCfg)
     mousePos = function() return vec2(0, 0) end,
     mouseDelta = function() return vec2(0, 0) end,
     mouseDown = function() return false end,
+    dwriteDrawText = function(t, _, pos) env.texts[#env.texts + 1] = { t = t, x = pos.x, y = pos.y } end,
   }, { __index = function() return function() end end })
   script = {}
+  env.texts = {}
   dofile('fr_standing_start.lua')
   serverCfg = serverCfg or {}
   if serverCfg.HOLD_MIN_MS == nil then serverCfg.HOLD_MIN_MS = 1000; serverCfg.HOLD_MAX_MS = 1000 end
@@ -379,6 +381,27 @@ env.cars[0].isInPitlane = false; frame(50)
 local invalid = false
 for _, m in ipairs(env.chats) do if m:find('nie zaliczył') then invalid = true end end
 check('S12: pitstop nie zalicza drive-through', invalid and #env.penalties == nPen + 1)
+-- napis z karą przesunięty w ustawieniach na 20% szerokości, reszta napisów zostaje na środku
+local settings12
+for _, e in ipairs(env.extras) do if e.title:find('ustawienia') then settings12 = e end end
+local slider0 = ui.slider
+ui.slider = function(label, v) if label == '##px' then return 20 end if label == '##py' then return 70 end return v end
+settings12.ui()
+ui.slider = slider0
+for _ = 1, 10 do frame(50) end
+env.texts = {}; script.drawUI()
+local dtText
+for _, e in ipairs(env.texts) do if e.t:find('DRIVE%-THROUGH') then dtText = e end end
+local tw = ui.measureDWriteText(dtText and dtText.t or '', 20).x
+check('S12: napis z karą w swoim miejscu', dtText and math.abs(dtText.x - (0.2 * 1920 - tw / 2)) < 1
+  and math.abs(dtText.y - 0.7 * 1080) < 1)
+settings12.ui(); env.texts = {}; script.drawUI()
+local pv, pp
+for _, e in ipairs(env.texts) do
+  if e.t:find('podgląd') and e.t:find('DRIVE') then pp = e elseif e.t:find('podgląd') then pv = e end
+end
+check('S12: dwa osobne podglądy w ustawieniach', pv and pp and math.abs(pv.x + ui.measureDWriteText(pv.t, 34).x / 2 - 960) < 1
+  and pp.x < 500)
 -- potem przejazd bez zatrzymania
 env.cars[0].isInPitlane = true; env.cars[0].speedKmh = 60; frame(50); frame(50)
 env.cars[0].isInPitlane = false; frame(50)

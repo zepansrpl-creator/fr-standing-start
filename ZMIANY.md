@@ -1,5 +1,10 @@
 # Zmiany
 
+## 0.3.0
+
+### Nowe funkcje
+- Napis z karą (drive-through, stop & go) ma własne położenie i wielkość w ustawieniach kierowcy.
+
 ## 0.2.9
 
 ### Nowe funkcje
