@@ -1,5 +1,11 @@
 # Zmiany
 
+## 0.3.2
+
+### Poprawki
+- Światła bez admina nie czekają na kierowcę, który dołączył po starcie.
+- Gdy światła nie zapalą się w terminie, zapala je gra innego kierowcy (zapas po 20 s).
+
 ## 0.3.1
 
 ### Nowe funkcje

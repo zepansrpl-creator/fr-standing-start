@@ -6,7 +6,7 @@
 -- requires the author's written permission. See LICENSE: github.com/zepansrpl-creator/fr-standing-start
 -- Konfiguracja: patrz README.md (sekcja [FR_STANDING_START] w CSP Extra Options serwera).
 
-local VERSION = '0.3.1'
+local VERSION = '0.3.2'
 
 -------------------------------------------------------------------------------
 -- 1. Czysta logika (bez API gry) – testowana w tests/test_logic.lua
@@ -207,6 +207,19 @@ function L.isStarter(myId, meAdmin, peers)
   end
   if minAdmin ~= nil then return meAdmin and myId == minAdmin end
   return myId == minAll
+end
+
+-- Kolejność zapasowa: ilu kierowców w procedurze ma niższy numer sesji (0 = pierwszy).
+function L.starterRank(myId, peers)
+  local r = 0
+  for _, p in ipairs(peers or {}) do if p.id ~= nil and p.id < myId then r = r + 1 end end
+  return r
+end
+
+-- Zapas, gdy starter nie zapalił świateł: każdy w procedurze po BACKUP_S + 5 s na miejsce w kolejce.
+L.BACKUP_S = 20
+function L.backupDue(dueAt, now, rank)
+  return dueAt ~= nil and now - dueAt >= L.BACKUP_S + 5 * (rank or 0)
 end
 
 function L.isReadyState(s)
@@ -613,29 +626,43 @@ local function isAdmin() return sim.isAdmin or adminByChat end
 -- Zdarzenia sieciowe ----------------------------------------------------------
 
 local sendStatus = ac.OnlineEvent({
-  key = ac.StructItem.key('frss_status_v2'),
+  key = ac.StructItem.key('frss_status_v3'),
   state = ac.StructItem.byte(),
   offsetCm = ac.StructItem.int16(),
   pending = ac.StructItem.byte(),
   admin = ac.StructItem.byte(),
+  proc = ac.StructItem.byte(),
 }, function(sender, data)
   if not sender then return end
   statuses[sender.index] = { state = data.state, offsetCm = data.offsetCm, pending = data.pending, at = gameS(),
-    admin = data.admin == 1 }
+    admin = data.admin == 1, proc = data.proc == 1 }
 end, ac.SharedNamespace.ServerScript)
 
--- Czy ta gra jest starterem (zapala światła automatu, ogłasza fazę). Meldunki innych co najwyżej 15 s stare.
-local function isStarter()
+-- Czy ta gra bierze udział w procedurze startu (formujące, światła, start; nie dołączający po starcie).
+local function inProcedure()
+  if phase == L.P.FORMATION or phase == L.P.LIGHTS then return true end
+  return phase == L.P.RACING and me.state ~= L.S.NO_SLOT
+end
+
+-- Inni kierowcy w procedurze startu, z meldunkiem nie starszym niż 15 s.
+local function procPeers()
   local peers = {}
   for i, st in pairs(statuses) do
-    if i ~= 0 then
+    if i ~= 0 and st.proc then
       local c = ac.getCar(i)
       if c and c.isConnected and gameS() - (st.at or -100) < 15 then
         peers[#peers + 1] = { id = c.sessionID, admin = st.admin }
       end
     end
   end
-  return L.isStarter(myCar.sessionID, isAdmin(), peers)
+  return peers
+end
+
+-- Czy ta gra jest starterem (zapala światła automatu, ogłasza fazę).
+-- Wybierany tylko spośród kierowców w procedurze – dołączający po starcie nim nie zostaje.
+local function isStarter()
+  if not inProcedure() then return false end
+  return L.isStarter(myCar.sessionID, isAdmin(), procPeers())
 end
 
 -- Czasy reakcji wszystkich kierowców (zbiera każdy klient, lista w panelu admina)
@@ -700,11 +727,13 @@ local function pushStatus(force)
   local t = gameS()
   local adm = isAdmin() and 1 or 0
   local changed = me.state ~= me.lastSentState or math.abs(offsetCm - me.lastSentOffset) >= 20
-    or adm ~= me.lastSentAdmin
+    or adm ~= me.lastSentAdmin or phase ~= me.lastSentPhase
   -- co 5 s meldunek i bez zmian: inni wiedzą, że jesteśmy (wybór startera)
   if (changed and t - me.lastSentAt >= 1) or t - me.lastSentAt >= 5 or force then
-    if sendStatus({ state = me.state, offsetCm = offsetCm, pending = pend, admin = adm }, true) then
+    local proc = inProcedure() and 1 or 0
+    if sendStatus({ state = me.state, offsetCm = offsetCm, pending = pend, admin = adm, proc = proc }, true) then
       me.lastSentState, me.lastSentAt, me.lastSentOffset, me.lastSentAdmin = me.state, t, offsetCm, adm
+      me.lastSentPhase = phase
     end
   end
 end
@@ -791,7 +820,7 @@ local function startFormation(extraLap)
   if me.pitStart then me.state = (myCar.isInPitlane or myCar.isInPit) and L.S.PIT_START or L.S.PIT_OUT
   elseif slots[0] then me.state = L.S.FORMATION
   else me.state = L.S.NO_SLOT end
-  auto.readySince, auto.firstReadyAt, auto.since = nil, nil, gameS()
+  auto.readySince, auto.firstReadyAt, auto.since, auto.dueAt = nil, nil, gameS(), nil
   me.formationStartAt = gameS()
   pushStatus(true) -- wszyscy od razu meldują nowy stan (stare statusy przestają się liczyć)
   if skipPending and not extraLap then
@@ -1287,7 +1316,8 @@ local function updateRacing(frameDt)
 end
 
 local function updateAutoLights()
-  if cfg.AUTO_LIGHTS ~= 1 or not isStarter() or phase ~= L.P.FORMATION then return end
+  -- liczy każda gra na formującym; zapala starter, a gdy nie zapali – zapas (L.backupDue)
+  if cfg.AUTO_LIGHTS ~= 1 or phase ~= L.P.FORMATION then return end
   local list, anyReady = {}, false
   for i = 0, sim.carsCount - 1 do
     local c = ac.getCar(i)
@@ -1323,8 +1353,13 @@ local function updateAutoLights()
     auto.info = T('autoWaitTimeout', waiting, math.max(0, math.ceil(cfg.AUTO_TIMEOUT_S - (t - auto.firstReadyAt))))
   else auto.info = T('autoWaitFirst') end
   if L.autoLightsDue(list, t, auto.readySince, auto.firstReadyAt, cfg) then
-    auto.firstReadyAt, auto.readySince = nil, nil
-    adminSend(L.CMD.LIGHTS)
+    auto.dueAt = auto.dueAt or t
+    local starter = isStarter()
+    if starter or L.backupDue(auto.dueAt, t, L.starterRank(myCar.sessionID, procPeers())) then
+      if not starter then log('lights: backup (no starter lit them)') end
+      auto.firstReadyAt, auto.readySince, auto.dueAt = nil, nil, nil
+      adminSend(L.CMD.LIGHTS)
+    end
   end
 end
 

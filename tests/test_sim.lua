@@ -883,39 +883,45 @@ frame(50)
 env.events[1].cb(env.cars[1], { state = 4, offsetCm = 0, pending = 0, admin = 0 })
 driveFormation(0.0)
 check('S40: bez admina światła zapalają się same', lightsLit())
--- b) inny kierowca ma niższy numer sesji i melduje się – to on zapala, ja nie
-setup({ AUTO_LIGHTS = 1, AUTO_DELAY_S = 2 })
-env.sim.isAdmin = false
-env.cars[1].sessionID = 5
-for _ = 1, 5 do frame(50) end
-env.sim.timeToSessionStart = 0; env.sim.currentSessionTime = 0
-frame(50)
-driveFormation(0.0)
-local lit40 = false
-for _ = 1, 100 do
-  env.events[1].cb(env.cars[1], { state = 4, offsetCm = 0, pending = 0, admin = 0 })
-  env.circles = 0
-  for _ = 1, 4 do frame(50) end
-  if env.circles > 0 then lit40 = true end
+-- pomocnik: inny kierowca melduje się co 0,2 s; zwraca, po ilu sekundach zapaliły się światła (nil = wcale)
+local function litWithPeer(seconds, st)
+  for k = 1, seconds * 5 do
+    env.events[1].cb(env.cars[1], st)
+    env.circles = 0
+    for _ = 1, 4 do frame(50) end
+    if env.circles > 0 then return k / 5 end
+  end
+  return nil
 end
-check('S40: starterem jest kierowca z niższym numerem', not lit40)
--- c) ten kierowca wyszedł (brak meldunków) – przejmuję po 15 s
-check('S40: po wyjściu startera przejmuje następny', lightsLit())
+local function formationNoAdmin(peerId)
+  setup({ AUTO_LIGHTS = 1, AUTO_DELAY_S = 2 })
+  env.sim.isAdmin = false
+  env.cars[1].sessionID = peerId
+  for _ = 1, 5 do frame(50) end
+  env.sim.timeToSessionStart = 0; env.sim.currentSessionTime = 0
+  frame(50)
+  driveFormation(0.0)
+end
+-- b) inny kierowca w procedurze ma niższy numer – on zapala; ja czekam, a gdy nie zapali, zapalam z zapasu
+formationNoAdmin(5)
+local t40b = litWithPeer(60, { state = 4, offsetCm = 0, pending = 0, admin = 0, proc = 1 })
+check('S40: starterem jest kierowca z niższym numerem (ja nie od razu)', t40b and t40b > 15)
+check('S40: gdy starter nie zapali – zapas po ok. 25 s', t40b and t40b < 35)
+-- c) kierowca z niższym numerem dołączył po starcie (nie bierze udziału) – zapalam od razu
+formationNoAdmin(5)
+local t40c = litWithPeer(20, { state = 9, offsetCm = 0, pending = 0, admin = 0, proc = 0 })
+check('S40: dołączający po starcie nie blokuje świateł', t40c and t40c < 10)
 -- d) inny kierowca jest adminem – zapala admin, nie ja (mimo niższego numeru)
-setup({ AUTO_LIGHTS = 1, AUTO_DELAY_S = 2 })
-env.sim.isAdmin = false
-for _ = 1, 5 do frame(50) end
-env.sim.timeToSessionStart = 0; env.sim.currentSessionTime = 0
-frame(50)
-driveFormation(0.0)
-local lit40d = false
-for _ = 1, 100 do
-  env.events[1].cb(env.cars[1], { state = 4, offsetCm = 0, pending = 0, admin = 1 })
-  env.circles = 0
-  for _ = 1, 4 do frame(50) end
-  if env.circles > 0 then lit40d = true end
-end
-check('S40: gdy jest admin, zapala admin', not lit40d)
+formationNoAdmin(20)
+local t40d = litWithPeer(60, { state = 4, offsetCm = 0, pending = 0, admin = 1, proc = 1 })
+check('S40: gdy jest admin, zapala admin (ja dopiero z zapasu)', t40d and t40d > 15)
 
+-- e) kierowca startujący z alei wyjechał na formujące i nie wrócił do alei (jeździ po torze) – światła i tak po ok. 60 s
+formationNoAdmin(20)
+env.cars[1].speedKmh = 80
+env.cars[1].isInPitlane, env.cars[1].isInPit = false, false
+local t40e = litWithPeer(90, { state = 14, offsetCm = 0, pending = 0, admin = 0, proc = 1 })
+check('S40: jeżdżący po torze z alei nie blokuje świateł na stałe', t40e and t40e < 70)
+env.cars[1].speedKmh = 0
 print(string.format('symulacja: pass=%d fail=%d', pass, fail))
 os.exit(fail == 0 and 0 or 1)
