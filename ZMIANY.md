@@ -1,9 +1,12 @@
 # Zmiany
 
-## 0.3.0
+## 0.3.1
 
 ### Nowe funkcje
 - Napis z karą (drive-through, stop & go) ma własne położenie i wielkość w ustawieniach kierowcy.
+
+### Poprawki
+- Przy `AUTO_LIGHTS = 1` światła zapalają się także bez admina na serwerze.
 
 ## 0.2.9
 

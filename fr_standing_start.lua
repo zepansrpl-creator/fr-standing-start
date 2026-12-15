@@ -6,7 +6,7 @@
 -- requires the author's written permission. See LICENSE: github.com/zepansrpl-creator/fr-standing-start
 -- Konfiguracja: patrz README.md (sekcja [FR_STANDING_START] w CSP Extra Options serwera).
 
-local VERSION = '0.3.0'
+local VERSION = '0.3.1'
 
 -------------------------------------------------------------------------------
 -- 1. Czysta logika (bez API gry) – testowana w tests/test_logic.lua
@@ -43,7 +43,7 @@ L.DEFAULTS = {
   LIGHTS_LEAD_MS = 5000,       -- czas od komendy do zapalenia pierwszego światła (odliczanie „X s do świateł”)
   HOLD_MIN_MS = 200,           -- losowa przerwa po zapaleniu wszystkich świateł
   HOLD_MAX_MS = 3000,
-  AUTO_LIGHTS = 0,             -- 1: klient admina sam zapala światła, gdy wszyscy stoją
+  AUTO_LIGHTS = 0,             -- 1: światła zapalają się same, gdy wszyscy stoją (także bez admina)
   AUTO_DELAY_S = 0,            -- dodatkowe sekundy czekania, gdy wszyscy stoją (komunikat „5s do świateł” jest i tak)
   AUTO_TIMEOUT_S = 60,         -- po tylu sekundach od pierwszego auta na polu światła ruszą i tak
   REPORT_REACTION = 1,         -- 1: czas reakcji każdego kierowcy na czacie
@@ -193,6 +193,22 @@ end
 -- Gotowy do świateł = stoi poprawnie na polu, w alei albo nie ma już czego poprawić.
 -- Stojący przed polem, obok pola albo trochę za daleko jeszcze się poprawia, więc nie jest gotowy
 -- (czeka go limit czasu AUTO_TIMEOUT_S).
+-- Starter: jedna gra, która zapala światła automatu i ogłasza fazę dołączającym.
+-- Jest nim admin (przy kilku – o najniższym numerze sesji), a bez admina na serwerze
+-- kierowca o najniższym numerze sesji. Wszyscy liczą to tak samo z tych samych meldunków.
+-- peers: { {id = sessionID, admin = bool}, ... } – inni kierowcy ze skryptem (bez siebie).
+function L.isStarter(myId, meAdmin, peers)
+  local minAdmin, minAll = meAdmin and myId or nil, myId
+  for _, p in ipairs(peers or {}) do
+    if p.id ~= nil then
+      if p.admin and (minAdmin == nil or p.id < minAdmin) then minAdmin = p.id end
+      if p.id < minAll then minAll = p.id end
+    end
+  end
+  if minAdmin ~= nil then return meAdmin and myId == minAdmin end
+  return myId == minAll
+end
+
 function L.isReadyState(s)
   return s == L.S.IN_SLOT or s == L.S.OVERSHOOT_PEN or s == L.S.PIT_START or s == L.S.NO_SLOT or s == L.S.DNS
 end
@@ -597,14 +613,30 @@ local function isAdmin() return sim.isAdmin or adminByChat end
 -- Zdarzenia sieciowe ----------------------------------------------------------
 
 local sendStatus = ac.OnlineEvent({
-  key = ac.StructItem.key('frss_status_v1'),
+  key = ac.StructItem.key('frss_status_v2'),
   state = ac.StructItem.byte(),
   offsetCm = ac.StructItem.int16(),
   pending = ac.StructItem.byte(),
+  admin = ac.StructItem.byte(),
 }, function(sender, data)
   if not sender then return end
-  statuses[sender.index] = { state = data.state, offsetCm = data.offsetCm, pending = data.pending, at = gameS() }
+  statuses[sender.index] = { state = data.state, offsetCm = data.offsetCm, pending = data.pending, at = gameS(),
+    admin = data.admin == 1 }
 end, ac.SharedNamespace.ServerScript)
+
+-- Czy ta gra jest starterem (zapala światła automatu, ogłasza fazę). Meldunki innych co najwyżej 15 s stare.
+local function isStarter()
+  local peers = {}
+  for i, st in pairs(statuses) do
+    if i ~= 0 then
+      local c = ac.getCar(i)
+      if c and c.isConnected and gameS() - (st.at or -100) < 15 then
+        peers[#peers + 1] = { id = c.sessionID, admin = st.admin }
+      end
+    end
+  end
+  return L.isStarter(myCar.sessionID, isAdmin(), peers)
+end
 
 -- Czasy reakcji wszystkich kierowców (zbiera każdy klient, lista w panelu admina)
 local reactions = {} -- [carIndex] = { name, slot, ms, jump, jumpMs, pit, late }
@@ -646,8 +678,8 @@ local skipPending = false -- „pomiń formujące” kliknięte, zanim u tego ki
 local startRaceProgress -- zdefiniowane niżej
 local raceProg = {} -- [carIndex] = { prev = splajn, dist = przejechane m od zgaszenia świateł }
 local function broadcastPhase()
-  -- klient admina ogłasza fazę (powtarzaną dla kierowców, którzy dołączą później)
-  if isAdmin() then pcall(sendPhase, { phase = phase, released = pitReleased and 1 or 0 }, true) end
+  -- starter ogłasza fazę (powtarzaną dla kierowców, którzy dołączą później)
+  if isStarter() then pcall(sendPhase, { phase = phase, released = pitReleased and 1 or 0 }, true) end
 end
 
 local onCommand -- zdefiniowane niżej
@@ -666,10 +698,13 @@ local function pushStatus(force)
   local offsetCm = math.floor(L.clamp(me.long or 0, -300, 300) * 100 + 0.5)
   local pend = me.pending and (me.pending.kind == 'teleport' and 2 or me.pending.kind == 'dt' and 1 or 3) or 0
   local t = gameS()
+  local adm = isAdmin() and 1 or 0
   local changed = me.state ~= me.lastSentState or math.abs(offsetCm - me.lastSentOffset) >= 20
-  if (changed and t - me.lastSentAt >= 1) or force then
-    if sendStatus({ state = me.state, offsetCm = offsetCm, pending = pend }, true) then
-      me.lastSentState, me.lastSentAt, me.lastSentOffset = me.state, t, offsetCm
+    or adm ~= me.lastSentAdmin
+  -- co 5 s meldunek i bez zmian: inni wiedzą, że jesteśmy (wybór startera)
+  if (changed and t - me.lastSentAt >= 1) or t - me.lastSentAt >= 5 or force then
+    if sendStatus({ state = me.state, offsetCm = offsetCm, pending = pend, admin = adm }, true) then
+      me.lastSentState, me.lastSentAt, me.lastSentOffset, me.lastSentAdmin = me.state, t, offsetCm, adm
     end
   end
 end
@@ -1211,7 +1246,7 @@ end
 local function updatePitRelease()
   if not pitReleased and pitReleaseDue() then
     pitReleased = true
-    if isAdmin() then adminSend(L.CMD.PIT_RELEASE) end
+    if isStarter() then adminSend(L.CMD.PIT_RELEASE) end
     broadcastPhase()
   end
   if not me.pitWait then return end
@@ -1252,7 +1287,7 @@ local function updateRacing(frameDt)
 end
 
 local function updateAutoLights()
-  if cfg.AUTO_LIGHTS ~= 1 or not isAdmin() or phase ~= L.P.FORMATION then return end
+  if cfg.AUTO_LIGHTS ~= 1 or not isStarter() or phase ~= L.P.FORMATION then return end
   local list, anyReady = {}, false
   for i = 0, sim.carsCount - 1 do
     local c = ac.getCar(i)
@@ -1297,6 +1332,7 @@ local function debugValues()
   -- podgląd w aplikacji „Lua Debug” CSP (pomaga przy testach)
   ac.debug('FRSS version', VERSION)
   ac.debug('FRSS admin', isAdmin())
+  ac.debug('FRSS starter', isStarter())
   ac.debug('FRSS phase', phase)
   ac.debug('FRSS state', me.state)
   ac.debug('FRSS travelled m', math.floor(me.traveled or 0))
@@ -1340,8 +1376,8 @@ function script.update(dt)
     updateRacing(dt)
   end
 
-  -- admin co 10 s powtarza ogłoszenie fazy (dla dołączających w trakcie startu)
-  if isAdmin() and phase ~= L.P.IDLE and gameS() - (me.lastPhaseCast or -100) > 10 then
+  -- starter co 10 s powtarza ogłoszenie fazy (dla dołączających w trakcie startu)
+  if isStarter() and phase ~= L.P.IDLE and gameS() - (me.lastPhaseCast or -100) > 10 then
     me.lastPhaseCast = gameS()
     broadcastPhase()
   end

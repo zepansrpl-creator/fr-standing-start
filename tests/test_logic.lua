@@ -156,5 +156,13 @@ check('kara za spóźnienie domyślnie DT', L.parsePenalty(cfg.LATE_PENALTY, cfg
 check('segmenty: P', L.SEGMENTS.P == 'abefg')
 check('segmenty: wszystkie cyfry', (function() for d = 0, 9 do if not L.SEGMENTS[tostring(d)] then return false end end return true end)())
 
+-- starter (światła bez admina)
+check('starter: bez admina najniższy numer', L.isStarter(3, false, { { id = 7 }, { id = 9 } }))
+check('starter: bez admina nie ja', not L.isStarter(8, false, { { id = 7 }, { id = 9 } }))
+check('starter: sam na serwerze', L.isStarter(8, false, {}))
+check('starter: admin wygrywa z niższym numerem', L.isStarter(8, true, { { id = 2 } }))
+check('starter: inny admin', not L.isStarter(2, false, { { id = 8, admin = true } }))
+check('starter: dwóch adminów – niższy numer', L.isStarter(4, true, { { id = 8, admin = true } })
+  and not L.isStarter(8, true, { { id = 4, admin = true } }))
 print(string.format('logika: pass=%d fail=%d', pass, fail))
 os.exit(fail == 0 and 0 or 1)
