@@ -16,7 +16,7 @@ Kierowcy nie instalują nic. Serwer podaje skrypt każdemu, kto wchodzi na serwe
 
    Biała linia pokazuje, gdzie ma być przód auta. Czerwona linia to granica, za którą jest kara.
 4. **Światła.** Wszyscy widzą komunikat „5s do świateł”. Admin klika „Zapal światła” albo światła zapalają się same, gdy wszyscy stoją (opcja `AUTO_LIGHTS = 1`; działa też bez admina na serwerze – wtedy światła zapala gra jednego z kierowców). Zapala się 5 czerwonych świateł, potem jest losowa przerwa i światła gasną. Każdy komputer liczy światła od chwili, gdy komenda dotarła do serwera (z poprawką na ping), więc u wszystkich gasną jednocześnie.
-5. **Falstart i przestrzelenie pola.** Kara jest nakładana w chwili zgaszenia świateł i ogłaszana na czacie. Każdy dostaje też swój czas reakcji.
+5. **Falstart i przestrzelenie pola.** Kara jest nakładana w chwili zgaszenia świateł i ogłaszana na czacie. Każdy dostaje też swój czas reakcji (od zgaszenia świateł do chwili, gdy auto drgnęło). Gra każdego kierowcy zapisuje 10 ostatnich startów – listę czasów reakcji można skopiować później w oknie „FR Standing Start – ustawienia”.
 
 ### Zasady
 
@@ -43,7 +43,7 @@ Gdy kierowca ma dwie kary (np. przestrzelenie i falstart), dostaje jedną, surow
 
 ```ini
 [SCRIPT_...]
-SCRIPT = "https://raw.githubusercontent.com/zepansrpl-creator/fr-standing-start/v0.3.2/fr_standing_start.lua"
+SCRIPT = "https://raw.githubusercontent.com/zepansrpl-creator/fr-standing-start/v0.3.3/fr_standing_start.lua"
 
 [FR_STANDING_START]
 LANGUAGE = PL
@@ -56,7 +56,7 @@ PENALTY_LAPS = 3
 AUTO_LIGHTS = 0
 ```
 
-   Sekcję `[SCRIPT_...]` wpisz dokładnie tak, z trzema kropkami – CSP sam nada jej numer (np. SCRIPT_3). Adres zawiera numer wersji (`v0.3.2`), więc zmiany w repo nie podmienią skryptu w trakcie wyścigu. Nową wersję włączasz, zmieniając numer w adresie.
+   Sekcję `[SCRIPT_...]` wpisz dokładnie tak, z trzema kropkami – CSP sam nada jej numer (np. SCRIPT_3). Adres zawiera numer wersji (`v0.3.3`), więc zmiany w repo nie podmienią skryptu w trakcie wyścigu. Nową wersję włączasz, zmieniając numer w adresie.
 
 2. **Start Rule** ustaw na **„Car is Locked Until Start”**, żeby nikt nie dostał kary gry za ruszenie na okrążenie formujące.
 3. **Wymagana wersja CSP:** zostaw swoją (3749) albo co najmniej 0.2.x.

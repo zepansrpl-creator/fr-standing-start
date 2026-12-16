@@ -57,7 +57,16 @@ end
 
 ---------------------------------------------------------------- środowisko CSP
 local env
-local function setup(serverCfg)
+local STORAGE = {}
+FRSS_TEST = true
+local L = dofile('fr_standing_start.lua')
+FRSS_TEST = nil
+local function uiHas(s)
+  for _, t in ipairs(env.uitext) do if t:find(s, 1, true) then return true end end
+  return false
+end
+local function setup(serverCfg, keepStorage)
+  if not keepStorage then STORAGE = {} end
   env = {
     cars = { [0] = makeCar(0, 0.980, -1.5), [1] = makeCar(1, 0.975, 1.5) },
     sim = { raceSessionType = 3, currentSessionTime = -10000, timeToSessionStart = 10000, carsCount = 2,
@@ -66,6 +75,12 @@ local function setup(serverCfg)
     welcome = nil,
   }
   ac = {
+    -- pamięć CSP na komputerze kierowcy: przetrwa ponowne wejście na serwer (nie zeruje jej setup)
+    storage = function(def, prefix)
+      STORAGE[prefix] = STORAGE[prefix] or {}
+      for k, v in pairs(def) do if STORAGE[prefix][k] == nil then STORAGE[prefix][k] = v end end
+      return STORAGE[prefix]
+    end,
     getSim = function() return env.sim end,
     getCar = function(i) return env.cars[i] end,
     getDriverName = function(i) return 'Kierowca' .. i end,
@@ -122,9 +137,11 @@ local function setup(serverCfg)
     mouseDelta = function() return vec2(0, 0) end,
     mouseDown = function() return false end,
     dwriteDrawText = function(t, _, pos) env.texts[#env.texts + 1] = { t = t, x = pos.x, y = pos.y } end,
+    text = function(t) env.uitext[#env.uitext + 1] = tostring(t) end,
+    textWrapped = function(t) env.uitext[#env.uitext + 1] = tostring(t) end,
   }, { __index = function() return function() end end })
   script = {}
-  env.texts = {}
+  env.texts, env.uitext = {}, {}
   dofile('fr_standing_start.lua')
   serverCfg = serverCfg or {}
   if serverCfg.HOLD_MIN_MS == nil then serverCfg.HOLD_MIN_MS = 1000; serverCfg.HOLD_MAX_MS = 1000 end
@@ -477,7 +494,7 @@ frame(50)
 driveFormation(0.0)
 press('Zapal światła')
 for _ = 1, 165 do frame(50) end
-moveCar(env.cars[0], env.cars[0].splinePosition + 2 / TRACK, 15)
+moveCar(env.cars[0], env.cars[0].splinePosition + 0.1 / TRACK, 3)
 frame(50)
 -- czas reakcji drugiego kierowcy i falstart trzeciego przychodzą zdarzeniem
 env.events[2].cb(env.cars[1], { ms = 180, slot = 2, flags = 0 })
@@ -486,10 +503,24 @@ env.events[2].cb(env.cars[2], { ms = 120, slot = 3, flags = 1 })
 env.chatCb('!frss reakcje', 0, 10)
 local clip = env.clipboard or ''
 check('S17: lista skopiowana', clip:find('Czasy reakcji') ~= nil)
-check('S17: najszybszy pierwszy', clip:find('1%. Kierowca1 %(P2%) – 0%.180 s') ~= nil)
+check('S17: posortowane od najszybszego', clip:find('1%. Kierowca0 %(P1%) – 0%.0') ~= nil
+  and clip:find('2%. Kierowca1 %(P2%) – 0%.180 s') ~= nil)
 check('S17: falstart na końcu', clip:find('Kierowca2 %(P3%) – FALSTART') ~= nil)
 adminPanel().ui()
 check('S17: panel z listą bez błędów', true)
+
+-- S41: start zapisany na komputerze kierowcy; po ponownym wejściu na serwer da się go skopiować
+local saved41 = L.histDecode(STORAGE.frss_hist_ and STORAGE.frss_hist_.h)
+check('S41: start zapisany (3 kierowców)', #saved41 == 1 and #saved41[1].list == 3)
+setup(nil, true)
+env.clipboard = nil
+local settings41
+for _, e in ipairs(env.extras) do if e.title:find('ustawienia') then settings41 = e end end
+settings41.ui()
+check('S41: lista startów w ustawieniach', uiHas('Czasy reakcji – ostatnie starty') and uiHas('kierowców: 3'))
+env.buttons = { ['Kopiuj##h1'] = true }; settings41.ui(); env.buttons = {}
+check('S41: kopiowanie zapisanego startu', (env.clipboard or ''):find('2%. Kierowca1 %(P2%) – 0%.180 s') ~= nil
+  and (env.clipboard or ''):find(os.date('%d.%m.%Y', saved41[1].t), 1, true) ~= nil)
 
 ---------------------------------------------------------------- scenariusz 18: przerwanie startu nie zostawia starych statusów w automacie
 setup({ AUTO_LIGHTS = 1, AUTO_DELAY_S = 2, AUTO_TIMEOUT_S = 30 })
@@ -827,6 +858,7 @@ check('S38: pole, brama i numer narysowane', env.quads >= 19)
 check('S38: świecące kolory na zwykłym ekranie', env.maxCol > 1)
 setup(nil)
 env.sim.isTripleMode = true
+STORAGE = {} -- pierwsze uruchomienie na tym komputerze
 dofile('fr_standing_start.lua') -- ponowne wczytanie z wykrytymi potrójnymi ekranami
 for _ = 1, 5 do frame(50) end
 env.sim.timeToSessionStart = 0; env.sim.currentSessionTime = 0

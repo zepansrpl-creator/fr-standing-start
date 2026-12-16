@@ -169,5 +169,24 @@ check('zapas: przed czasem', not L.backupDue(100, 119, 0))
 check('zapas: pierwszy po 20 s', L.backupDue(100, 120, 0))
 check('zapas: drugi po 25 s', not L.backupDue(100, 124, 1) and L.backupDue(100, 125, 1))
 check('zapas: bez terminu', not L.backupDue(nil, 500, 0))
+-- czas reakcji: od zgaszenia do chwili, gdy auto drgnęło
+check('reakcja: odjęty czas rozpędzania', L.reactionMs(600, 0.05, 1.8) == 400)
+check('reakcja: bez prędkości bez poprawki', L.reactionMs(300, 0.05, 0) == 300)
+check('reakcja: nie poniżej zera', L.reactionMs(50, 0.3, 1) == 0)
+-- zapis ostatnich startów
+local hs = {}
+for i = 1, 12 do
+  L.histPut(hs, { t = 1000 + i, track = 'Monza\tGP', list = { { name = 'A\tB', slot = i, ms = 250 + i },
+    { name = 'C', slot = 2, jump = true, jumpMs = 80 }, { name = 'D', slot = 3, pit = true } } })
+end
+check('historia: najwyżej 10 startów', #hs == 10 and hs[1].t == 1003)
+L.histPut(hs, { t = 1012, track = 'X', list = {} })
+check('historia: ten sam start podmieniony', #hs == 10 and hs[10].track == 'X')
+local back = L.histDecode(L.histEncode(hs))
+check('historia: zapis i odczyt', #back == 10 and back[1].track == 'Monza GP' and back[1].list[1].name == 'A B'
+  and back[1].list[1].ms == 253 and back[1].list[2].jump and back[1].list[2].jumpMs == 80 and back[1].list[3].pit
+  and back[1].list[3].ms == nil)
+check('historia: pusty zapis', #L.histDecode('') == 0 and #L.histDecode(nil) == 0)
+
 print(string.format('logika: pass=%d fail=%d', pass, fail))
 os.exit(fail == 0 and 0 or 1)

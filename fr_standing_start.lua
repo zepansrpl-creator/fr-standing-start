@@ -6,7 +6,7 @@
 -- requires the author's written permission. See LICENSE: github.com/zepansrpl-creator/fr-standing-start
 -- Konfiguracja: patrz README.md (sekcja [FR_STANDING_START] w CSP Extra Options serwera).
 
-local VERSION = '0.3.2'
+local VERSION = '0.3.3'
 
 -------------------------------------------------------------------------------
 -- 1. Czysta logika (bez API gry) – testowana w tests/test_logic.lua
@@ -363,6 +363,11 @@ L.TEXT = {
     sgNotServed = 'Stop & go nie zaliczony – zatrzymaj się w swoim boksie na %d s',
     chatSGServed = '%s %s: stop & go odbyty',
     listTitle = 'Czasy reakcji – %s – %s',
+    histTitle = 'Czasy reakcji – ostatnie starty',
+    histEmpty = 'Brak zapisanych startów. Lista zapisuje się sama po każdym starcie.',
+    histRow = '%s · %s · kierowców: %d',
+    btnCopyShort = 'Kopiuj',
+    histInfo = 'Zapisane na tym komputerze (10 ostatnich startów).',
     listJump = 'FALSTART (%d ms za wcześnie)',
     listLate = 'nie stał na polu',
     listPit = 'start z alei',
@@ -463,6 +468,11 @@ L.TEXT = {
     sgNotServed = 'Stop & go not served – stop in your pit box for %d s',
     chatSGServed = '%s %s: stop & go served',
     listTitle = 'Reaction times – %s – %s',
+    histTitle = 'Reaction times – recent starts',
+    histEmpty = 'No saved starts. The list saves automatically after each start.',
+    histRow = '%s · %s · drivers: %d',
+    btnCopyShort = 'Copy',
+    histInfo = 'Saved on this computer (last 10 starts).',
     listJump = 'JUMP START (%d ms early)',
     listLate = 'not in slot',
     listPit = 'pit lane start',
@@ -526,6 +536,60 @@ function L.formatReactions(lang, entries, title)
     lines[#lines + 1] = string.format('– %s (P%d) – %s', e.name, e.slot or 0, why)
   end
   return table.concat(lines, '\n')
+end
+
+-- Czas reakcji: od zgaszenia świateł do chwili, gdy auto drgnęło.
+-- Wykrywamy ruszenie po kilku centymetrach i odejmujemy czas, w którym auto je przejechało
+-- (przy stałym przyspieszeniu droga d = v·t/2, więc t = 2d/v).
+L.REACT_MOVE_M = 0.05
+function L.reactionMs(elapsedMs, movedM, speedKmh)
+  local v = (speedKmh or 0) / 3.6
+  local back = 0
+  if v > 0.05 then back = 2 * movedM / v * 1000 end
+  return math.floor(math.max(0, elapsedMs - math.min(back, elapsedMs)) + 0.5)
+end
+
+-- Zapis ostatnich startów (czasy reakcji) w pamięci CSP na komputerze kierowcy.
+-- Wiersz startu: S<tab>czas<tab>tor; wiersz kierowcy: E<tab>nazwa<tab>pole<tab>ms<tab>flagi<tab>jumpMs
+L.HIST_MAX = 10
+local function clean(t) return (tostring(t or ''):gsub('[\t\n\r]', ' ')) end
+function L.histEncode(starts)
+  local lines = {}
+  for _, st in ipairs(starts) do
+    lines[#lines + 1] = string.format('S\t%d\t%s', st.t or 0, clean(st.track))
+    for _, e in ipairs(st.list or {}) do
+      local f = (e.jump and 1 or 0) + (e.pit and 2 or 0) + (e.late and 4 or 0)
+      lines[#lines + 1] = string.format('E\t%s\t%d\t%s\t%d\t%d', clean(e.name), e.slot or 0,
+        e.ms and tostring(e.ms) or '', f, e.jumpMs or 0)
+    end
+  end
+  return table.concat(lines, '\n')
+end
+function L.histDecode(text)
+  local starts, cur = {}, nil
+  for line in tostring(text or ''):gmatch('[^\n]+') do
+    local p = {}
+    for part in (line .. '\t'):gmatch('([^\t]*)\t') do p[#p + 1] = part end
+    if p[1] == 'S' then
+      cur = { t = tonumber(p[2]) or 0, track = p[3] or '', list = {} }
+      starts[#starts + 1] = cur
+    elseif p[1] == 'E' and cur then
+      local f = tonumber(p[5]) or 0
+      cur.list[#cur.list + 1] = { name = p[2] or '?', slot = tonumber(p[3]) or 0, ms = tonumber(p[4]),
+        jump = f % 2 == 1, pit = math.floor(f / 2) % 2 == 1, late = math.floor(f / 4) % 2 == 1,
+        jumpMs = tonumber(p[6]) or 0 }
+    end
+  end
+  return starts
+end
+-- Dopisuje albo podmienia start (po czasie t) i zostawia HIST_MAX ostatnich.
+function L.histPut(starts, st)
+  for i, x in ipairs(starts) do
+    if x.t == st.t then starts[i] = st return starts end
+  end
+  starts[#starts + 1] = st
+  while #starts > L.HIST_MAX do table.remove(starts, 1) end
+  return starts
 end
 
 function L.penaltyName(lang, pen)
@@ -668,6 +732,29 @@ end
 -- Czasy reakcji wszystkich kierowców (zbiera każdy klient, lista w panelu admina)
 local reactions = {} -- [carIndex] = { name, slot, ms, jump, jumpMs, pit, late }
 
+-- Ostatnie starty zapisane na tym komputerze (każdy kierowca może je potem skopiować)
+local histStore
+do
+  local ok, st = pcall(ac.storage, { h = '' }, 'frss_hist_')
+  histStore = ok and st or { h = '' }
+end
+local histStart = nil -- { t = czas zgaszenia świateł (os.time), track }
+
+local function trackTitle()
+  local ok, name = pcall(ac.getTrackName)
+  return ok and name or ''
+end
+
+local function saveHistory()
+  if not histStart then return end
+  local list = {}
+  for _, e in pairs(reactions) do list[#list + 1] = e end
+  if #list == 0 then return end
+  local starts = L.histDecode(histStore.h)
+  L.histPut(starts, { t = histStart.t, track = histStart.track, list = list })
+  histStore.h = L.histEncode(starts)
+end
+
 local sendReaction = ac.OnlineEvent({
   key = ac.StructItem.key('frss_react_v1'),
   ms = ac.StructItem.int32(),
@@ -676,14 +763,17 @@ local sendReaction = ac.OnlineEvent({
 }, function(sender, data)
   if not sender then return end
   local f = data.flags
+  -- numer pola z numeracji tej gry: w jednej liście numery są spójne
+  local mine = slots[sender.index]
   reactions[sender.index] = {
     name = ac.getDriverName(sender.index) or '?',
-    slot = data.slot,
+    slot = (mine and mine.gridPos and mine.gridPos > 0) and mine.gridPos or data.slot,
     ms = (f == 0) and data.ms or nil,
     jump = f % 2 == 1, jumpMs = data.ms,
     pit = math.floor(f / 2) % 2 == 1,
     late = math.floor(f / 4) % 2 == 1,
   }
+  saveHistory()
 end, ac.SharedNamespace.ServerScript)
 
 local function reportReaction(ms, jump, pit, late)
@@ -841,6 +931,7 @@ local function startLights(t0, hold)
   if phase ~= L.P.FORMATION then return end
   phase = L.P.LIGHTS
   reactions = {}
+  histStart = { t = os.time(), track = trackTitle() }
   lightsT0, lightsHold = t0, hold
   local _, _, outAt = L.lightsState(clockMs(), t0, cfg.LIGHTS_COUNT, cfg.LIGHTS_INTERVAL_MS, hold)
   lightsOutAt = outAt
@@ -1305,8 +1396,8 @@ local function updateRacing(frameDt)
   if me.reactionMs or me.jumpMs or me.late or not me.outPos or not lightsDoneAt then return end
   if gameS() - lightsDoneAt > 5 then return end
   local moved = L.slotOffset(myCar.position, me.outPos, myCar.look, myCar.side)
-  if moved > 0.3 then
-    me.reactionMs = math.floor(clockMs() - lightsOutAt)
+  if moved > L.REACT_MOVE_M then
+    me.reactionMs = L.reactionMs(clockMs() - lightsOutAt, moved, myCar.speedKmh)
     notify(T('reaction', me.reactionMs), 5, rgbm.colors.green)
     if not me.pitStart then reportReaction(me.reactionMs, false, false, false) end
     if cfg.REPORT_REACTION == 1 and not me.pitStart then
@@ -1734,18 +1825,40 @@ end
 
 -- Panel admina i przełącznik języka ----------------------------------------------
 
+local function startText(st)
+  local title = string.format(L.text(lang, 'listTitle'), st.track or '', os.date('%d.%m.%Y %H:%M', st.t))
+  return L.formatReactions(lang, st.list, title)
+end
+
 local function reactionText()
   local list = {}
   for _, e in pairs(reactions) do list[#list + 1] = e end
-  local track = (pcall(ac.getTrackName) and ac.getTrackName()) or ''
-  local title = string.format(L.text(lang, 'listTitle'), track, os.date('%d.%m.%Y %H:%M'))
-  return L.formatReactions(lang, list, title), #list
+  local st = histStart or { t = os.time(), track = trackTitle() }
+  return startText({ t = st.t, track = st.track, list = list }), #list
+end
+
+local function copyText(text)
+  if not pcall(ac.setClipboardText, text) then pcall(ui.setClipboardText, text) end
+  pcall(ui.toast, ui.Icons.Copy or ui.Icons.Settings, T('copied'))
 end
 
 copyReactions = function()
-  local text = reactionText()
-  if not pcall(ac.setClipboardText, text) then pcall(ui.setClipboardText, text) end
-  pcall(ui.toast, ui.Icons.Copy or ui.Icons.Settings, T('copied'))
+  copyText((reactionText()))
+end
+
+-- Ostatnie starty (dla każdego kierowcy, w oknie ustawień)
+local function historyUI()
+  ui.separator()
+  ui.text(T('histTitle'))
+  local starts = L.histDecode(histStore.h)
+  if #starts == 0 then ui.textWrapped(T('histEmpty')) return end
+  for i = #starts, 1, -1 do
+    local st = starts[i]
+    if ui.button(T('btnCopyShort') .. '##h' .. i) then copyText(startText(st)) end
+    ui.sameLine()
+    ui.text(string.format(T('histRow'), os.date('%d.%m %H:%M', st.t), st.track, #st.list))
+  end
+  ui.textWrapped(T('histInfo'))
 end
 
 local function stateName(st)
@@ -1837,11 +1950,12 @@ local function settingsUI()
     hud.x, hud.y, hud.scale = HUD_DEFAULT.x, HUD_DEFAULT.y, HUD_DEFAULT.scale
     pen.x, pen.y, pen.scale = HUD_DEFAULT.x, HUD_DEFAULT.y, HUD_DEFAULT.scale
   end
+  historyUI()
   return false
 end
 
 ui.registerOnlineExtra(ui.Icons.Settings, L.text('PL', 'settingsTitle'),
   function() return true end, settingsUI, nil,
-  ui.OnlineExtraFlags.Tool, ui.WindowFlags.None, vec2(380, 400))
+  ui.OnlineExtraFlags.Tool, ui.WindowFlags.None, vec2(420, 560))
 
 log('v' .. VERSION .. ' start')

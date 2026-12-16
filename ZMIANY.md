@@ -1,5 +1,14 @@
 # Zmiany
 
+## 0.3.3
+
+### Nowe funkcje
+- Czasy reakcji 10 ostatnich startów zapisują się i można je skopiować później w oknie ustawień.
+
+### Poprawki
+- Czas reakcji liczony od chwili, gdy auto drgnęło, a nie po 30 cm (był zawyżony o ok. 0,3 s).
+- Numery pól na liście czasów reakcji są spójne.
+
 ## 0.3.2
 
 ### Poprawki
