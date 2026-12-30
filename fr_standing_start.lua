@@ -6,7 +6,7 @@
 -- requires the author's written permission. See LICENSE: github.com/zepansrpl-creator/fr-standing-start
 -- Konfiguracja: patrz README.md (sekcja [FR_STANDING_START] w CSP Extra Options serwera).
 
-local VERSION = '0.3.5'
+local VERSION = '0.3.6'
 
 -------------------------------------------------------------------------------
 -- 1. Czysta logika (bez API gry) – testowana w tests/test_logic.lua
@@ -371,7 +371,8 @@ L.TEXT = {
     listJump = 'FALSTART (%d ms za wcześnie)',
     listLate = 'nie stał na polu',
     listPit = 'start z alei',
-    listNone = 'brak pomiaru',
+    listNone = 'nie ruszył w ciągu 5 s',
+    listMissing = 'brak danych',
     btnCopy = 'Kopiuj czasy reakcji (Discord)',
     copied = 'Skopiowano – wklej na Discordzie (Ctrl+V)',
     reactHeader = 'Czasy reakcji (%d):',
@@ -477,7 +478,8 @@ L.TEXT = {
     listJump = 'JUMP START (%d ms early)',
     listLate = 'not in slot',
     listPit = 'pit lane start',
-    listNone = 'no measurement',
+    listNone = 'did not move within 5 s',
+    listMissing = 'no data',
     btnCopy = 'Copy reaction times (Discord)',
     copied = 'Copied – paste it on Discord (Ctrl+V)',
     reactHeader = 'Reaction times (%d):',
@@ -518,6 +520,33 @@ end
 
 -- Lista czasów reakcji do wklejenia na Discord.
 -- entries: { name, slot, ms (nil gdy brak), jump (bool), jumpMs, pit (bool), late (bool) }
+-- Wysyłanie wyniku startu: CSP odrzuca wiadomości częstsze niż co 200 ms, więc ponawiamy do skutku,
+-- a po udanej wysyłce powtarzamy jeszcze dwa razy (odbiorca nadpisuje ten sam wpis).
+L.REPORT_TIMES = 3
+function L.reportDue(rep, now)
+  return rep ~= nil and rep.sent < L.REPORT_TIMES and now >= rep.nextAt
+end
+function L.reportTried(rep, now, ok)
+  if ok then
+    rep.sent = rep.sent + 1
+    rep.nextAt = now + 4
+  else
+    rep.nextAt = now + 0.3
+  end
+end
+
+-- Lista startu: wyniki plus uczestnicy, od których nic nie przyszło (missing).
+function L.mergeReactions(reactions, participants)
+  local list = {}
+  for _, e in pairs(reactions) do list[#list + 1] = e end
+  for i, p in pairs(participants or {}) do
+    if not reactions[i] then list[#list + 1] = { name = p.name, slot = p.slot, missing = true } end
+  end
+  return list
+end
+
+local function slotLabel(slot) return (slot or 0) > 0 and string.format(' (P%d)', slot) or '' end
+
 function L.formatReactions(lang, entries, title)
   local ok, rest = {}, {}
   for _, e in ipairs(entries) do
@@ -527,15 +556,16 @@ function L.formatReactions(lang, entries, title)
   table.sort(rest, function(a, b) return (a.slot or 99) < (b.slot or 99) end)
   local lines = { '**' .. title .. '**' }
   for i, e in ipairs(ok) do
-    lines[#lines + 1] = string.format('%d. %s (P%d) – %.3f s', i, e.name, e.slot or 0, e.ms / 1000)
+    lines[#lines + 1] = string.format('%d. %s%s – %.3f s', i, e.name, slotLabel(e.slot), e.ms / 1000)
   end
   for _, e in ipairs(rest) do
     local why
     if e.jump then why = string.format(L.text(lang, 'listJump'), e.jumpMs or 0)
     elseif e.late then why = L.text(lang, 'listLate')
     elseif e.pit then why = L.text(lang, 'listPit')
+    elseif e.missing then why = L.text(lang, 'listMissing')
     else why = L.text(lang, 'listNone') end
-    lines[#lines + 1] = string.format('– %s (P%d) – %s', e.name, e.slot or 0, why)
+    lines[#lines + 1] = string.format('– %s%s – %s', e.name, slotLabel(e.slot), why)
   end
   return table.concat(lines, '\n')
 end
@@ -560,7 +590,7 @@ function L.histEncode(starts)
   for _, st in ipairs(starts) do
     lines[#lines + 1] = string.format('S\t%d\t%s', st.t or 0, clean(st.track))
     for _, e in ipairs(st.list or {}) do
-      local f = (e.jump and 1 or 0) + (e.pit and 2 or 0) + (e.late and 4 or 0)
+      local f = (e.jump and 1 or 0) + (e.pit and 2 or 0) + (e.late and 4 or 0) + (e.missing and 8 or 0)
       lines[#lines + 1] = string.format('E\t%s\t%d\t%s\t%d\t%d', clean(e.name), e.slot or 0,
         e.ms and tostring(e.ms) or '', f, e.jumpMs or 0)
     end
@@ -579,7 +609,7 @@ function L.histDecode(text)
       local f = tonumber(p[5]) or 0
       cur.list[#cur.list + 1] = { name = p[2] or '?', slot = tonumber(p[3]) or 0, ms = tonumber(p[4]),
         jump = f % 2 == 1, pit = math.floor(f / 2) % 2 == 1, late = math.floor(f / 4) % 2 == 1,
-        jumpMs = tonumber(p[6]) or 0 }
+        missing = math.floor(f / 8) % 2 == 1, jumpMs = tonumber(p[6]) or 0 }
     end
   end
   return starts
@@ -740,6 +770,7 @@ do
   local ok, st = pcall(ac.storage, { h = '' }, 'frss_hist_')
   histStore = ok and st or { h = '' }
 end
+local participants = {} -- [carIndex] = { name, slot } – kto był w procedurze przy zgaszeniu świateł
 local histStart = nil -- { t = czas zgaszenia świateł (os.time), track }
 
 local function trackTitle()
@@ -749,9 +780,8 @@ end
 
 local function saveHistory()
   if not histStart then return end
-  local list = {}
-  for _, e in pairs(reactions) do list[#list + 1] = e end
-  if #list == 0 then return end
+  if next(reactions) == nil then return end
+  local list = L.mergeReactions(reactions, participants)
   local starts = L.histDecode(histStore.h)
   L.histPut(starts, { t = histStart.t, track = histStart.track, list = list })
   histStore.h = L.histEncode(starts)
@@ -780,7 +810,25 @@ end, ac.SharedNamespace.ServerScript)
 
 local function reportReaction(ms, jump, pit, late)
   local flags = (jump and 1 or 0) + (pit and 2 or 0) + (late and 4 or 0)
-  sendReaction({ ms = math.floor(ms or 0), slot = mySlotNumber(), flags = flags })
+  if not (ms or jump or pit or late) then flags = 8 end -- nie ruszył w ciągu 5 s
+  me.report = { ms = math.floor(ms or 0), slot = mySlotNumber(), flags = flags, sent = 0, nextAt = 0 }
+end
+
+local function updateReport()
+  local rep, t = me.report, gameS()
+  if not L.reportDue(rep, t) then return end
+  L.reportTried(rep, t, sendReaction({ ms = rep.ms, slot = rep.slot, flags = rep.flags }))
+end
+
+-- Kto bierze udział w starcie (zapamiętane przy zgaszeniu świateł): brakujący wynik będzie widać na liście.
+local function snapshotParticipants()
+  participants = {}
+  for i = 0, sim.carsCount - 1 do
+    local c, sl = ac.getCar(i), slots[i]
+    if c and c.isConnected and (sl or i == 0 or (statuses[i] and statuses[i].proc)) then
+      participants[i] = { name = ac.getDriverName(i) or '?', slot = sl and sl.gridPos or 0 }
+    end
+  end
 end
 
 local onPhase -- zdefiniowane niżej
@@ -932,7 +980,8 @@ end
 local function startLights(t0, hold)
   if phase ~= L.P.FORMATION then return end
   phase = L.P.LIGHTS
-  reactions = {}
+  reactions, participants = {}, {}
+  me.report = nil
   histStart = { t = os.time(), track = trackTitle() }
   lightsT0, lightsHold = t0, hold
   local _, _, outAt = L.lightsState(clockMs(), t0, cfg.LIGHTS_COUNT, cfg.LIGHTS_INTERVAL_MS, hold)
@@ -946,6 +995,7 @@ local function finishStart()
   lightsDoneAt = gameS()
   startRaceProgress()
   me.outPos = myCar.position:clone()
+  snapshotParticipants()
   local n = mySlotNumber()
   local name = myName()
   local pen = nil
@@ -1400,7 +1450,10 @@ local function updateRacing(frameDt)
   updateStopGo(frameDt)
   -- czas reakcji w pierwszych 5 s po zgaszeniu świateł
   if me.reactionMs or me.jumpMs or me.late or not me.outPos or not lightsDoneAt then return end
-  if gameS() - lightsDoneAt > 5 then return end
+  if gameS() - lightsDoneAt > 5 then
+    if not me.report and not me.pitStart and slots[0] then reportReaction(nil, false, false, false) end
+    return
+  end
   local moved = L.slotOffset(myCar.position, me.outPos, myCar.look, myCar.side)
   if moved > L.REACT_MOVE_M then
     me.reactionMs = L.reactionMs(clockMs() - lightsOutAt, moved, myCar.speedKmh)
@@ -1514,6 +1567,7 @@ function script.update(dt)
     broadcastPhase()
   end
 
+  updateReport()
   pushStatus(false)
 end
 
@@ -1841,8 +1895,7 @@ local function startText(st)
 end
 
 local function reactionText()
-  local list = {}
-  for _, e in pairs(reactions) do list[#list + 1] = e end
+  local list = L.mergeReactions(reactions, participants)
   local st = histStart or { t = os.time(), track = trackTitle() }
   return startText({ t = st.t, track = st.track, list = list }), #list
 end

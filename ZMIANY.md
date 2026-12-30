@@ -1,5 +1,11 @@
 # Zmiany
 
+## 0.3.6
+
+### Poprawki
+- Lista czasów reakcji zawiera wszystkich uczestników startu; wynik, który nie doszedł, jest wysyłany ponownie.
+- Kto nie ruszył w ciągu 5 s albo nie przysłał danych, jest na liście z takim opisem.
+
 ## 0.3.5
 
 ### Poprawki

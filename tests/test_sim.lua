@@ -102,6 +102,8 @@ local function setup(serverCfg, keepStorage)
       local ev = { cb = cb }
       env.events[#env.events + 1] = ev
       return function(data)
+        -- limit CSP: odrzucona wiadomość (test ustawia, które)
+        if env.reject and env.reject(data) then return false end
         -- pętla zwrotna: wiadomość wraca do nadawcy (jak w CSP)
         cb(env.cars[0], data)
         return true
@@ -1016,6 +1018,35 @@ for _ = 1, 80 do frame(50) end
 env.cars[0].isInPitlane = false
 for _ = 1, 300 do frame(50) end
 check('S43: za wczesny wyjazd z alei nadal = kara', #env.penalties == 1)
+
+---------------------------------------------------------------- S44: nikt nie znika z listy czasów reakcji
+local function startWithReject(moves, rejectN)
+  setup(nil)
+  for _ = 1, 5 do frame(50) end
+  env.sim.timeToSessionStart = 0; env.sim.currentSessionTime = 0
+  frame(50)
+  driveFormation(0.0)
+  press('Zapal światła')
+  local n = 0
+  env.reject = function(d)
+    if d.flags == nil then return false end
+    n = n + 1
+    return n <= rejectN
+  end
+  for _ = 1, 165 do frame(50) end
+  if moves then moveCar(env.cars[0], env.cars[0].splinePosition + 0.1 / TRACK, 3) end
+  for _ = 1, 300 do frame(50) end
+  env.chatCb('!frss reakcje', 0, 10)
+  return env.clipboard or '', n
+end
+local c44, n44 = startWithReject(true, 3)
+check('S44: odrzucony wynik wysłany ponownie', c44:find('1%. Kierowca0 %(P1%) – %d') ~= nil)
+check('S44: potem jeszcze dwa powtórzenia i koniec', n44 == 6)
+check('S44: kierowca bez danych jest na liście', c44:find('– Kierowca1.- – brak danych') ~= nil)
+local saved44 = L.histDecode(STORAGE.frss_hist_.h)
+check('S44: brak danych także w zapisanym starcie', #saved44[#saved44].list == 2)
+c44 = startWithReject(false, 0)
+check('S44: kto nie ruszył, jest na liście', c44:find('– Kierowca0 %(P1%) – nie ruszył w ciągu 5 s') ~= nil)
 
 print(string.format('symulacja: pass=%d fail=%d', pass, fail))
 os.exit(fail == 0 and 0 or 1)
