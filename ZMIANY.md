@@ -1,5 +1,10 @@
 # Zmiany
 
+## 0.3.4
+
+### Nowe funkcje
+- Tryb komentatora: w boksie światła startowe zamiast świateł wyjazdu z alei.
+
 ## 0.3.3
 
 ### Nowe funkcje

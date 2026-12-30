@@ -6,7 +6,7 @@
 -- requires the author's written permission. See LICENSE: github.com/zepansrpl-creator/fr-standing-start
 -- Konfiguracja: patrz README.md (sekcja [FR_STANDING_START] w CSP Extra Options serwera).
 
-local VERSION = '0.3.3'
+local VERSION = '0.3.4'
 
 -------------------------------------------------------------------------------
 -- 1. Czysta logika (bez API gry) – testowana w tests/test_logic.lua
@@ -397,6 +397,7 @@ L.TEXT = {
     setPenTitle = 'Napis z karą (drive-through, stop & go)',
     previewPen = 'DRIVE-THROUGH – zostało okrążeń: 3 (podgląd)',
     setPlain = 'Zwykłe kolory pola (potrójne ekrany / VR)',
+    setCommentator = 'Tryb komentatora: w boksie światła startowe zamiast świateł wyjazdu z alei',
     setReset = 'Przywróć domyślne',
     preview = 'P1 · 12.3 m (podgląd)',
     chatHelp = 'Czat: !frss swiatla / !frss przerwij / !frss pomin',
@@ -502,6 +503,7 @@ L.TEXT = {
     setPenTitle = 'Penalty message (drive-through, stop & go)',
     previewPen = 'DRIVE-THROUGH – laps left: 3 (preview)',
     setPlain = 'Plain slot colours (triple screens / VR)',
+    setCommentator = 'Commentator mode: start lights in the pits instead of the pit exit light',
     setReset = 'Reset to defaults',
     preview = 'P1 · 12.3 m (preview)',
     chatHelp = 'Chat: !frss lights / !frss abort / !frss skip',
@@ -1531,7 +1533,7 @@ end
 -- Zwykłe kolory (bez świecenia): domyślnie przy potrójnych ekranach i VR, do zmiany w ustawieniach.
 local vis = { plain = (sim.isTripleMode or sim.isVRMode) and true or false }
 do
-  local ok, st = pcall(ac.storage, { plain = vis.plain }, 'frss_vis_')
+  local ok, st = pcall(ac.storage, { plain = vis.plain, commentator = false }, 'frss_vis_')
   if ok and st then vis = st end
 end
 
@@ -1771,12 +1773,16 @@ function script.drawUI()
       ui.dwriteDrawText(text, 40, vec2(w / 2 - ts.x / 2, 70), rgbm.colors.white)
     end
     -- startujący z boksu nie widzą świateł startowych, tylko swoje światło wyjazdu z alei
+    -- tryb komentatora: w boksie światła startowe jak na polach, bez komunikatów o starcie z alei
+    local commentator = vis.commentator and me.pitStart
     if phase == L.P.LIGHTS then
-      if me.pitStart and not me.late then drawPitLight() else drawLights() end
+      if me.pitStart and not me.late and not commentator then drawPitLight() else drawLights() end
     end
 
     if phase == L.P.FORMATION or phase == L.P.LIGHTS then
       local st = me.state
+      -- komentator: bez komunikatów o starcie z alei
+      if commentator and (st == L.S.PIT_START or st == L.S.PIT_OUT) then st = nil end
       if st == L.S.PIT_START then
         banner(T(phase == L.P.FORMATION and 'pitStartFormation' or 'pitStart'), 0, 22, rgbm.colors.yellow)
       elseif st == L.S.PIT_OUT then
@@ -1812,7 +1818,7 @@ function script.drawUI()
         banner(T('dns'), 0, 24, rgbm.colors.yellow)
       end
     elseif phase == L.P.RACING then
-      drawPitLight()
+      if not commentator then drawPitLight() end
       drawDriveThroughInfo()
     end
 
@@ -1927,6 +1933,7 @@ local function settingsUI()
   settingsSeenAt = gameS()
   if ui.button(T('setLang', lang)) then lang = lang == 'PL' and 'EN' or 'PL' end
   if ui.checkbox(T('setPlain'), vis.plain) then vis.plain = not vis.plain end
+  if ui.checkbox(T('setCommentator'), vis.commentator) then vis.commentator = not vis.commentator end
   ui.separator()
   ui.text(T('setMainTitle'))
   local v

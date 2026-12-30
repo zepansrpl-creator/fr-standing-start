@@ -138,6 +138,7 @@ local function setup(serverCfg, keepStorage)
     mouseDown = function() return false end,
     dwriteDrawText = function(t, _, pos) env.texts[#env.texts + 1] = { t = t, x = pos.x, y = pos.y } end,
     text = function(t) env.uitext[#env.uitext + 1] = tostring(t) end,
+    checkbox = function(label) return env.buttons[label] == true end,
     textWrapped = function(t) env.uitext[#env.uitext + 1] = tostring(t) end,
   }, { __index = function() return function() end end })
   script = {}
@@ -955,5 +956,35 @@ env.cars[1].isInPitlane, env.cars[1].isInPit = false, false
 local t40e = litWithPeer(90, { state = 14, offsetCm = 0, pending = 0, admin = 0, proc = 1 })
 check('S40: jeżdżący po torze z alei nie blokuje świateł na stałe', t40e and t40e < 70)
 env.cars[1].speedKmh = 0
+---------------------------------------------------------------- S42: tryb komentatora – w boksie światła startowe
+local function maxCirclesDuringLights(commentator)
+  setup(nil)
+  env.cars[0].isInPitlane, env.cars[0].isInPit = true, true
+  if commentator then
+    for _, e in ipairs(env.extras) do
+      if e.title:find('ustawienia') then
+        env.buttons = { ['Tryb komentatora: w boksie światła startowe zamiast świateł wyjazdu z alei'] = true }
+        e.ui()
+        env.buttons = {}
+      end
+    end
+  end
+  for _ = 1, 5 do frame(50) end
+  env.sim.timeToSessionStart = 0; env.sim.currentSessionTime = 0
+  frame(50)
+  press('Pomiń formujące (test)')
+  press('Zapal światła')
+  local most = 0
+  for _ = 1, 120 do
+    env.circles = 0
+    frame(50)
+    most = math.max(most, env.circles or 0)
+  end
+  return most
+end
+check('S42: zwykły start z boksu – tylko światło wyjazdu', maxCirclesDuringLights(false) == 1)
+check('S42: komentator w boksie widzi 5 świateł startowych', maxCirclesDuringLights(true) == 5)
+check('S42: komentator bez kary', #env.penalties == 0)
+
 print(string.format('symulacja: pass=%d fail=%d', pass, fail))
 os.exit(fail == 0 and 0 or 1)
