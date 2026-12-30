@@ -986,5 +986,36 @@ check('S42: zwykły start z boksu – tylko światło wyjazdu', maxCirclesDuring
 check('S42: komentator w boksie widzi 5 świateł startowych', maxCirclesDuringLights(true) == 5)
 check('S42: komentator bez kary', #env.penalties == 0)
 
+---------------------------------------------------------------- S43: przestrzelone pole, potem zjazd do alei = start z alei bez kary
+local function overshootThen(pit)
+  setup(nil)
+  for _ = 1, 5 do frame(50) end
+  env.sim.timeToSessionStart = 0; env.sim.currentSessionTime = 0
+  frame(50)
+  driveFormation(15)
+  if pit then
+    env.cars[0].isInPitlane = true
+    for _ = 1, 5 do frame(50) end
+  end
+  press('Zapal światła')
+  for _ = 1, 300 do frame(50) end
+  return #env.penalties
+end
+check('S43: przestrzelone pole bez zjazdu = kara', overshootThen(false) == 1)
+check('S43: przestrzelone pole i zjazd do alei = bez kary', overshootThen(true) == 0)
+-- wyjazd z alei przed zielonym nadal karany
+setup(nil)
+for _ = 1, 5 do frame(50) end
+env.sim.timeToSessionStart = 0; env.sim.currentSessionTime = 0
+frame(50)
+driveFormation(15)
+env.cars[0].isInPitlane = true
+for _ = 1, 5 do frame(50) end
+press('Zapal światła')
+for _ = 1, 80 do frame(50) end
+env.cars[0].isInPitlane = false
+for _ = 1, 300 do frame(50) end
+check('S43: za wczesny wyjazd z alei nadal = kara', #env.penalties == 1)
+
 print(string.format('symulacja: pass=%d fail=%d', pass, fail))
 os.exit(fail == 0 and 0 or 1)

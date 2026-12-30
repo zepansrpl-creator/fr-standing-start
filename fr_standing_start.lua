@@ -6,7 +6,7 @@
 -- requires the author's written permission. See LICENSE: github.com/zepansrpl-creator/fr-standing-start
 -- Konfiguracja: patrz README.md (sekcja [FR_STANDING_START] w CSP Extra Options serwera).
 
-local VERSION = '0.3.4'
+local VERSION = '0.3.5'
 
 -------------------------------------------------------------------------------
 -- 1. Czysta logika (bez API gry) – testowana w tests/test_logic.lua
@@ -1164,6 +1164,10 @@ local function updateFormation(dt)
   if myCar.isInPitlane or myCar.isInPit then
     me.pitStart = true
     me.state = L.S.PIT_START
+    -- startuje z alei, więc kara za przestrzelenie pola już go nie dotyczy
+    if me.pending then log('overshoot penalty dropped: pit start') end
+    me.pending = nil
+    me.maxLong = -1e9
     notify(T('pitStartMsg'), 8, rgbm.colors.yellow)
     return
   end

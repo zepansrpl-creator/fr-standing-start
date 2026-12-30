@@ -1,5 +1,10 @@
 # Zmiany
 
+## 0.3.5
+
+### Poprawki
+- Kierowca, który przestrzelił pole, a potem zjechał do alei, startuje z alei bez kary.
+
 ## 0.3.4
 
 ### Nowe funkcje
